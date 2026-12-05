@@ -1,14 +1,55 @@
 import { useEffect } from "react";
 import { Menu, PanelLeft, Share } from "lucide-react";
 import { Toaster, toast } from "sonner";
+import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { loadUserData } from "@/lib/user-data";
 import { stopGeneration } from "./send";
 import { Sidebar } from "./sidebar";
 import { ChatStage, ModelMenu } from "./stage";
-import { activeChat, useChat } from "./store";
+import { activeChat, enableCloudSave, useChat } from "./store";
 import { HelpModal, ImagesView, LegalModal, LoginModal, PricingView, SearchModal, SettingsModal, VoiceOverlay } from "./overlays";
 import { PluginsView } from "./plugins-view";
 
 export function ChatApp() {
+  return (
+    <>
+      <AccountSync />
+      <ChatShell />
+    </>
+  );
+}
+
+function AccountSync() {
+  const { user, isPending } = useCurrentUserState();
+  const id = user?.id;
+
+  useEffect(() => {
+    if (isPending) return;
+    if (!id || !user) {
+      enableCloudSave(false);
+      if (useChat.getState().user?.method === "account") useChat.getState().signOut();
+      return;
+    }
+    useChat.getState().signIn({
+      name: user.displayName || user.primaryEmail || "You",
+      email: user.primaryEmail || "",
+      method: "account",
+    });
+    let cancel = false;
+    loadUserData()
+      .then((raw) => {
+        if (!cancel) useChat.getState().applyCloud(raw);
+      })
+      .catch(() => enableCloudSave(false));
+    return () => {
+      cancel = true;
+    };
+  }, [id, isPending, user]);
+
+  return null;
+}
+
+function ChatShell() {
   const hydrate = useChat((s) => s.hydrate);
   const hydrated = useChat((s) => s.hydrated);
   const view = useChat((s) => s.view);

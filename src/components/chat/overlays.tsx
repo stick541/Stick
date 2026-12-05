@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, Smartphone, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { toast } from "sonner";
+import { authClient, GROK_PROVIDERS, signIn as oauthSignIn } from "@/lib/auth/client";
 import { cn } from "@/lib/cn";
-import { AppleMark, GoogleMark, Logo, MicrosoftMark } from "./logo";
+import { GoogleMark, Logo } from "./logo";
 import { sendComposer } from "./send";
 import { useChat } from "./store";
-import type { LocalUser, ThemeChoice } from "./types";
+import type { ThemeChoice } from "./types";
 
 function Modal({
   title,
@@ -67,44 +68,40 @@ function nameFromEmail(email: string) {
 
 export function LoginModal() {
   const setLoginOpen = useChat((s) => s.setLoginOpen);
-  const signIn = useChat((s) => s.signIn);
-  const [step, setStep] = useState<"home" | "email" | "phone">("home");
-  const [value, setValue] = useState("");
+  const [step, setStep] = useState<"home" | "email">("home");
+  const [mode, setMode] = useState<"in" | "up">("up");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  function finish(user: LocalUser) {
-    signIn(user);
-    toast(`Welcome, ${user.name}`);
-  }
-
-  function submitEmail() {
-    const email = value.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setError("Email is not valid.");
-      return;
+  async function submitEmail(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const result =
+        mode === "up"
+          ? await authClient.signUp.email({ email: email.trim(), password, name: name.trim() || nameFromEmail(email) })
+          : await authClient.signIn.email({ email: email.trim(), password });
+      if (result.error) {
+        setError(result.error.message || "Could not sign in.");
+        return;
+      }
+      toast(mode === "up" ? "Account created" : "Signed in");
+      setLoginOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not sign in.");
+    } finally {
+      setBusy(false);
     }
-    finish({ name: nameFromEmail(email), email, method: "email" });
   }
-
-  function submitPhone() {
-    const phone = value.trim();
-    if (phone.replace(/\D/g, "").length < 8) {
-      setError("Enter a valid phone number.");
-      return;
-    }
-    finish({ name: "You", email: phone, method: "phone" });
-  }
-
-  const social: { id: string; label: string; icon: ReactNode }[] = [
-    { id: "google", label: "Continue with Google", icon: <GoogleMark /> },
-    { id: "microsoft", label: "Continue with Microsoft", icon: <MicrosoftMark /> },
-    { id: "apple", label: "Continue with Apple", icon: <AppleMark /> },
-  ];
 
   return (
     <Modal
-      title={step === "home" ? "Log in or sign up" : step === "email" ? "Welcome back" : "Continue with phone"}
-      subtitle="You'll get smarter responses and can upload files, images, and more."
+      title={step === "home" ? "Log in or sign up" : mode === "up" ? "Create your account" : "Welcome back"}
+      subtitle="Your chats, settings, and plugins are saved to your account."
       onClose={() => setLoginOpen(false)}
     >
       <div className="mb-4 flex justify-center">
@@ -112,35 +109,17 @@ export function LoginModal() {
       </div>
       {step === "home" && (
         <div className="space-y-2">
-          {social.map((item) => (
+          {GROK_PROVIDERS.map((provider) => (
             <button
-              key={item.id}
+              key={provider.providerId}
               type="button"
               className="flex h-12 w-full items-center justify-center gap-3 rounded-full border border-line text-sm hover:bg-hover"
-              onClick={() =>
-                finish({
-                  name: item.id === "google" ? "Alex" : item.id === "apple" ? "Jordan" : "Sam",
-                  email: `${item.id} account`,
-                  method: item.id,
-                })
-              }
+              onClick={() => oauthSignIn(provider.providerId, { callbackURL: "/" })}
             >
-              {item.icon}
-              {item.label}
+              {provider.idp === "google" ? <GoogleMark /> : null}
+              Continue with {provider.label}
             </button>
           ))}
-          <button
-            type="button"
-            className="flex h-12 w-full items-center justify-center gap-3 rounded-full border border-line text-sm hover:bg-hover"
-            onClick={() => {
-              setStep("phone");
-              setValue("");
-              setError("");
-            }}
-          >
-            <Smartphone className="size-5" />
-            Continue with phone
-          </button>
           <div className="flex items-center gap-3 py-2 text-xs text-faint">
             <span className="h-px flex-1 bg-line" />
             OR
@@ -151,41 +130,46 @@ export function LoginModal() {
             className="h-12 w-full rounded-full border border-line text-sm hover:bg-hover"
             onClick={() => {
               setStep("email");
-              setValue("");
               setError("");
             }}
           >
             Continue with email
           </button>
-          <p className="pt-2 text-center text-xs text-faint">This preview keeps your session on this device.</p>
         </div>
       )}
-      {step !== "home" && (
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (step === "email") submitEmail();
-            else submitPhone();
-          }}
-        >
-          <label className="block text-sm" htmlFor="login-value">
-            {step === "email" ? "Email address" : "Phone number"}
-          </label>
+      {step === "email" && (
+        <form className="space-y-3" onSubmit={submitEmail}>
+          {mode === "up" && (
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Name"
+              className="h-12 w-full rounded-full border border-line bg-transparent px-4 outline-none focus:border-fg"
+            />
+          )}
           <input
-            id="login-value"
-            autoFocus
-            value={value}
-            onChange={(event) => {
-              setValue(event.target.value);
-              setError("");
-            }}
-            placeholder={step === "email" ? "Email address" : "+1"}
+            type="email"
+            required
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="Email address"
+            className="h-12 w-full rounded-full border border-line bg-transparent px-4 outline-none focus:border-fg"
+          />
+          <input
+            type="password"
+            required
+            minLength={8}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Password (8+ characters)"
             className="h-12 w-full rounded-full border border-line bg-transparent px-4 outline-none focus:border-fg"
           />
           {error && <p className="text-sm text-danger">{error}</p>}
-          <button type="submit" className="h-12 w-full rounded-full bg-accent text-sm font-medium text-accent-fg">
-            Continue
+          <button type="submit" disabled={busy} className="h-12 w-full rounded-full bg-accent text-sm font-medium text-accent-fg disabled:opacity-60">
+            {busy ? "Please wait…" : mode === "up" ? "Sign up" : "Log in"}
+          </button>
+          <button type="button" className="h-10 w-full text-sm text-muted" onClick={() => setMode(mode === "up" ? "in" : "up")}>
+            {mode === "up" ? "Already have an account? Log in" : "Need an account? Sign up"}
           </button>
           <button type="button" className="h-10 w-full text-sm text-muted" onClick={() => setStep("home")}>
             Back

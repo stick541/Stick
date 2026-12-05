@@ -18,6 +18,7 @@ import {
   WalletCards,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { signOut } from "@/lib/auth/client";
 import { Logo } from "./logo";
 import { useChat } from "./store";
 import type { Chat } from "./types";
@@ -296,6 +297,7 @@ export function Sidebar() {
                     onClick={() => {
                       setMenu(false);
                       useChat.getState().signOut();
+                      void signOut("/");
                     }}
                   >
                     Log out

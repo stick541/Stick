@@ -41,6 +41,7 @@ type State = Persisted & {
   seed: string;
   hydrate: () => void;
   save: () => void;
+  applyCloud: (raw: string | null) => void;
   setTheme: (theme: ThemeChoice) => void;
   applyTheme: (theme?: ThemeChoice) => void;
   signIn: (user: LocalUser) => void;
@@ -115,6 +116,11 @@ function load(): Partial<Persisted> {
 }
 
 let saveTimer: number | null = null;
+let cloudReady = false;
+
+export function enableCloudSave(on: boolean) {
+  cloudReady = on;
+}
 
 function scheduleSave() {
   if (typeof window === "undefined") return;
@@ -184,6 +190,43 @@ export const useChat = create<State>((set, get) => ({
       localStorage.setItem(KEY, JSON.stringify(payload));
     } catch {
       /* quota */
+    }
+    if (cloudReady) {
+      void import("@/lib/user-data").then(({ saveUserData }) => saveUserData({ data: JSON.stringify(payload) })).catch(() => undefined);
+    }
+  },
+
+  applyCloud: (raw) => {
+    if (get().status === "streaming") {
+      enableCloudSave(true);
+      return;
+    }
+    if (!raw) {
+      enableCloudSave(true);
+      get().save();
+      return;
+    }
+    try {
+      const data = JSON.parse(raw) as Partial<Persisted>;
+      const chats = Array.isArray(data.chats) ? data.chats : get().chats;
+      const activeId = chats.some((chat) => chat.id === data.activeId) ? (data.activeId ?? null) : null;
+      const plugins = Array.isArray(data.plugins)
+        ? data.plugins.filter((id): id is string => typeof id === "string" && PLUGINS.some((plugin) => plugin.id === id))
+        : get().plugins;
+      set({
+        theme: data.theme ?? get().theme,
+        chats,
+        activeId,
+        instructions: typeof data.instructions === "string" ? data.instructions : get().instructions,
+        model: normalizeModel(data.model ?? get().model),
+        improve: data.improve !== false,
+        plugins,
+      });
+      get().applyTheme();
+      enableCloudSave(true);
+      get().save();
+    } catch {
+      enableCloudSave(true);
     }
   },
 
